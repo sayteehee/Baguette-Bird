@@ -27,6 +27,7 @@ const DOOR_COLORS = ['#2f5d50', '#6b2f2b', '#2f4f6f', '#3e5a33'];
 const BERET_COLORS = [INK, '#b8382f', '#2f4f6f'];
 
 const inkMaterial = withCutout(new MeshBasicMaterial({ color: INK, side: DoubleSide }));
+const paperMaterial = withCutout(new MeshBasicMaterial({ color: '#f4efe4', side: DoubleSide }));
 const _cam = new Vector3();
 const _player = new Vector3();
 
@@ -126,7 +127,7 @@ export class Customer {
     this.group.matrix.copy(wallFrame(sf, radius));
     this.time = index * 0.77;
     const beret = withCutout(new MeshBasicMaterial({ color: BERET_COLORS[index % BERET_COLORS.length], side: DoubleSide }));
-    const { object, head } = lineBird(kind === 'door' ? 1.5 : 1.3, 15, inkMaterial, beret);
+    const { object, head } = lineBird(kind === 'door' ? 1.5 : 1.3, 15, inkMaterial, beret, paperMaterial);
     this.head = head;
     this.bounce.add(object);
     this.card.add(this.bounce);

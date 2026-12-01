@@ -9,6 +9,10 @@ Current state: milestones 1–5 plus the core loop, *la tournée* (the morning r
 - Pick up every waiting order at the boulangerie in one go (they appear under
   the bird's wing). Bread cools from the moment it leaves the oven: steam and the
   ticket's warmth bar show how hot it still is.
+- Plan your route: each ground arrow follows the streets to its stop (it points
+  you round corners) and shows the walking distance. Tickets show the distance
+  and a forecast: the hatched part of the warmth bar is the heat the walk there
+  will cost, and the label says whether it'll arrive hot, warm or cold.
 - Deliver: hot bread tips 3 €, lukewarm 2 €, cold 1 €. Nothing fails, it just tips less.
   Neighbours wait at their front door, or up on a balcony: hop (Space) to reach those.
 - Six orders make a round; the tally card shows your tips and time, and the best
@@ -34,7 +38,7 @@ npm run dev
 - `src/config.ts`: all movement and camera tunables
 - `src/input.ts`: keyboard and drag state
 - `src/planet.ts`: the paved sphere
-- `src/bird.ts`: `bird.svg` stroked into flat line art on a camera-facing card; part pivots, draw-on, animations, steam off warm bread. The SVG's `wing-raised` group is the baguette: hidden until pickup. `lineBird()` makes the still copies the customers use
+- `src/bird.ts`: `bird.svg` stroked into flat line art on a camera-facing card, cut out of paper (a cream fill and halo behind the ink so he reads against busy streets); part pivots, draw-on, animations, steam off warm bread and a crust that pales as it cools. The SVG's `wing-raised` group is the baguette: hidden until pickup. `lineBird()` makes the still copies the customers use
 - `src/city.ts`: cube-sphere street grid, Haussmann blocks (facades, mansards, chimneys), tree squares, collision
 - `src/ground.ts`: cobbled roads, flagstone sidewalks with inked curbs, zebra crossings
 - `src/props.ts`: instanced street trees (platane, box-pruned tilleul, marronnier, peuplier, cerisier), green and flowering bushes, and lampposts
@@ -49,7 +53,8 @@ npm run dev
 - `src/ink.ts`: line-art shading: world-space pen hatching in toon shadow bands, and a depth-edge ink outline pass (the bird is drawn crisp on top)
 - `src/shaderPatch.ts`: stacks shader tweaks (hatching, cutout) on one material
 - `src/cutout.ts`: see-through circle so buildings never hide the bird
-- `src/deliveries.ts`: the round: order queue, pickup and drop-off, warmth and tips, markers, ground arrows, tickets HUD, tally card
+- `src/deliveries.ts`: the round: order queue, pickup and drop-off, warmth and tips, markers, route arrows with distance tags, tickets HUD with arrival forecasts, tally card
+- `src/streets.ts`: the street network as a graph; walking distances and corner-aware directions to any stop
 - `src/customers.ts`: neighbour birds (in berets) at front doors and on balconies; they fidget while waiting and cheer on delivery
 - `src/storefront.ts`: shop signs, café awning and tables, marker icons (bread, cup, door, balcony) with a ticket-coloured ring
 - `src/player.ts`: spherical movement (the surface frame rotates around the planet centre), hop, squash and stretch

@@ -1,5 +1,6 @@
 import {
   BufferGeometry,
+  Color,
   CubicBezierCurve,
   DoubleSide,
   Group,
@@ -62,6 +63,13 @@ const CHEST = new CubicBezierCurve(
 const DEG = Math.PI / 180;
 const _cam = new Vector3();
 
+// The bird is cut from paper: a cream fill and a halo behind the ink lines keep
+// him readable against busy cobbles and facades.
+const PAPER = '#f4efe4';
+const HALO_EXTRA = 28; // halo stroke is this much wider than the ink, in SVG units
+const CRUST_HOT = new Color('#e3a24a');
+const CRUST_COLD = new Color('#d6cbb2');
+
 // Steam wisps rise from along the baguette's crust (SVG x), clear of the beak.
 const STEAM_X = [92, 130, 168];
 /** Warmth thresholds shared with the delivery tips: hot, lukewarm, else cold. */
@@ -113,6 +121,22 @@ function pivotGroup(parent: Group, [px, py]: [number, number]): Group {
   return pivot;
 }
 
+/** Closed outlines for the paper fills: body (with chest), head, and the baguette. */
+function silhouette(): { body: Vector2[]; head: Vector2[]; baguette: Vector2[] } {
+  const first = (id: string) => birdPaths().find((p) => p.id === id)?.subPaths[0] ?? [];
+  const chest = CHEST.getPoints(32).reverse();
+  return {
+    // Back and belly, then up the chest to the front of the neck.
+    body: [...first('body'), ...chest],
+    head: first('head-neck-beak'),
+    baguette: birdPaths().find((p) => p.part === 'baguette')?.subPaths[0] ?? [],
+  };
+}
+
+function fillGeometry(outline: Vector2[]): ShapeGeometry | null {
+  return outline.length >= 3 ? new ShapeGeometry(new Shape(outline)) : null;
+}
+
 /**
  * A still copy of the tattoo bird (no baguette) for the neighbours who order
  * bread: the same line art, optionally in a beret, with a head that can nod.
@@ -122,6 +146,7 @@ export function lineBird(
   strokeWidth: number,
   material: Material,
   beret?: Material,
+  fillMaterial?: Material,
 ): { object: Group; head: Group } {
   const object = new Group();
   const svgSpace = svgSpaceGroup(height);
@@ -138,6 +163,18 @@ export function lineBird(
     for (const points of path.subPaths) add(path.part === 'head' ? head : body, points);
   }
   add(body, CHEST.getPoints(32));
+  // Paper fill a hair behind the lines, so wall and window textures don't show through.
+  const sil = silhouette();
+  for (const [into, outline] of [
+    [body, sil.body],
+    [head, sil.head],
+  ] as const) {
+    const geo = fillMaterial && fillGeometry(outline);
+    if (!geo) continue;
+    const fill = new Mesh(geo, fillMaterial);
+    fill.position.z = -6;
+    (into.children[0] as Group).add(fill);
+  }
   if (beret) {
     // A flat cap tipped over the back of the head, with a little stalk on top.
     const cap = new Shape();
@@ -176,7 +213,12 @@ export class Bird {
   private readonly parts = {} as Record<PartName, Group>;
   private readonly strokes: Stroke[] = [];
   private readonly style: StrokeStyle;
-  private readonly material = new MeshBasicMaterial({ color: INK, side: DoubleSide });
+  // Drawn as an overlay on a flat card, so layering is by render order, not depth:
+  // paper (-2), baguette crust (-1), then ink (0) on top.
+  private readonly material = overlayMaterial(INK, 1);
+  private readonly paper = overlayMaterial(PAPER, 0); // fades in once the lines are drawn
+  private readonly crustPaper = overlayMaterial(PAPER, 0);
+  private readonly crust = overlayMaterial('#e3a24a', 0);
 
   private time = 0;
   private flip = 1; // 1 = facing left (as drawn), -1 = mirrored
@@ -223,6 +265,7 @@ export class Bird {
     }
 
     this.addChest(baguetteOutline);
+    this.addPaper();
 
     // Wisps of steam curling up off a warm baguette.
     const baguette = this.parts.baguette.children[0] as Group;
@@ -256,6 +299,29 @@ export class Bird {
     body.add(this.maskedChest);
   }
 
+  /** Paper fill and a paper halo behind the lines, plus a crust-coloured baguette. */
+  private addPaper(): void {
+    const halo = SVGLoader.getStrokeStyle(CONFIG.birdStrokeWidth + HALO_EXTRA, PAPER, 'round', 'round');
+    const under = (part: PartName, geo: BufferGeometry | null, material: Material, order: number) => {
+      if (!geo) return;
+      const mesh = new Mesh(geo, material);
+      mesh.renderOrder = order;
+      (this.parts[part].children[0] as Group).add(mesh);
+    };
+    const sil = silhouette();
+    under('body', fillGeometry(sil.body), this.paper, -2);
+    under('head', fillGeometry(sil.head), this.paper, -2);
+    // Halo around the outline and legs (the folded wing sits inside the fill).
+    for (const { id, part, subPaths } of birdPaths()) {
+      if (!['body', 'head-neck-beak', 'leg-back', 'leg-front'].includes(id)) continue;
+      for (const points of subPaths) under(part, SVGLoader.pointsToStroke(points, halo), this.paper, -2);
+    }
+    under('body', SVGLoader.pointsToStroke(CHEST.getPoints(32), halo), this.paper, -2);
+    // The baguette: crust colour inside, its own halo so it reads over the body.
+    under('baguette', SVGLoader.pointsToStroke([...sil.baguette, sil.baguette[0]], halo), this.crustPaper, -1.5);
+    under('baguette', fillGeometry(sil.baguette), this.crust, -1);
+  }
+
   /** Tuck a baguette under his wing (draws on) or hand it over (un-draws). */
   setCarrying(on: boolean): void {
     this.carrying = on;
@@ -278,6 +344,11 @@ export class Bird {
     this.drawStrokes();
     this.updateChest();
     this.updateSteam(this.carrying && this.carryClock >= full);
+    // Paper fades in as the intro lines finish; the crust as the baguette's outline does.
+    this.paper.opacity = Math.min(1, Math.max(0, (this.time - 1.0) / 0.5));
+    const crust = Math.min(1, Math.max(0, (this.carryClock - 0.2) / 0.3));
+    this.crust.opacity = this.crustPaper.opacity = crust;
+    this.crust.color.copy(CRUST_COLD).lerp(CRUST_HOT, this.warmth);
     this.faceCamera(player, camera, dt);
     this.animate(dt, player);
   }
@@ -390,6 +461,11 @@ export class Bird {
     this.baguetteTilt += (tiltTarget - this.baguetteTilt) * (1 - Math.exp(-12 * dt));
     this.parts.baguette.rotation.z = this.baguetteTilt * DEG;
   }
+}
+
+/** A flat colour for the bird overlay: no depth, layered by render order. */
+function overlayMaterial(color: string, opacity: number): MeshBasicMaterial {
+  return new MeshBasicMaterial({ color, side: DoubleSide, transparent: true, opacity, depthTest: false, depthWrite: false });
 }
 
 /** Ray-casting point-in-polygon test. */

@@ -14,10 +14,12 @@ import {
 } from 'three';
 import { Bird, WARM_HOT, WARM_LUKEWARM } from './bird';
 import { City, Storefront } from './city';
+import { CONFIG } from './config';
 import { Customer, CustomerKind } from './customers';
 import { Player } from './player';
 import { mulberry32 } from './rng';
 import { MarkerIcon, buildBoulangerie, buildCafe, markerSprite, markerTexture } from './storefront';
+import { Streets } from './streets';
 import { INK } from './toon';
 
 // --- The round's rules -----------------------------------------------------------------
@@ -29,6 +31,8 @@ const COOL_TIME = 45; // seconds from oven to stone cold
 const INTRO = 1.8; // let the bird draw himself on before the round starts
 const ARRIVE = 1.5; // world units from a stop's street spot that count as arrived
 const BALCONY_HOP = 0.5; // altitude needed to hand bread up to a balcony
+const METRES = 5; // shown distances: metres per world unit
+const PACE = 0.9; // forecasts assume this fraction of top walking speed (corners, dodging)
 
 const TICKET_COLORS = ['#c0392b', '#2b6cb0', '#3e8a4a'];
 const BAKERY_RING = '#d9a55b';
@@ -56,12 +60,16 @@ interface Order {
   color: string;
   carried: boolean;
   pickedAt: number; // round clock when it left the bakery
-  el?: { root: HTMLElement; bar: HTMLElement; label: HTMLElement };
+  el?: { root: HTMLElement; bar: HTMLElement; loss: HTMLElement; label: HTMLElement; text: string };
 }
 
 interface Arrow {
   pivot: Group;
   fill: MeshBasicMaterial;
+  tag: HTMLElement; // distance label at the chevron's tip
+  text: string;
+  x: number; // tag's screen position this frame
+  y: number;
 }
 
 interface Best {
@@ -73,11 +81,19 @@ type Phase = 'intro' | 'running' | 'done';
 
 const _t = new Vector3();
 const _q = new Quaternion();
+const _ahead = new Vector3();
+const _tip = new Vector3();
 
 function grade(warmth: number): { label: string; tip: number } {
   if (warmth >= WARM_HOT) return { label: 'hot', tip: 3 };
   if (warmth >= WARM_LUKEWARM) return { label: 'warm', tip: 2 };
   return { label: 'cold', tip: 1 };
+}
+
+/** Street distance as shown to the player: metres, rounded so it doesn't flicker. */
+function metres(units: number): string {
+  const m = units * METRES;
+  return `${m < 100 ? Math.round(m / 5) * 5 : Math.round(m / 10) * 10} m`;
 }
 
 function clock(seconds: number): string {
@@ -125,6 +141,9 @@ export class Deliveries {
   private hintCooldown = 0;
   private shownClock = -1;
   private readonly arrows: Arrow[] = [];
+  private readonly streets: Streets;
+  private readonly distances = new Map<Stop, number>(); // street distance from the bird, this frame
+  private readonly fromBakery = new Map<Stop, number>();
 
   private readonly roundEl = document.getElementById('round')!;
   private readonly statsEl: HTMLElement;
@@ -188,8 +207,13 @@ export class Deliveries {
       this.customers.push(stop);
     });
 
+    // Walking distances along the streets, from the bakery and from wherever the bird is.
+    this.streets = new Streets(R, CONFIG.cityGrid);
+    for (const stop of this.customers) this.fromBakery.set(stop, this.streets.distance(this.bakery.door, stop.door));
+
     // Ground arrows around the bird, one per place you can go right now.
-    for (let i = 0; i <= MAX_OPEN; i++) this.arrows.push(this.makeArrow(player));
+    const tags = document.getElementById('tags')!;
+    for (let i = 0; i <= MAX_OPEN; i++) this.arrows.push(this.makeArrow(player, tags));
 
     this.roundEl.innerHTML = '<div class="stats"></div><div class="tickets"></div>';
     this.statsEl = this.roundEl.querySelector('.stats')!;
@@ -215,7 +239,7 @@ export class Deliveries {
   }
 
   /** A chevron on the ground, in the ticket's colour with an ink rim. */
-  private makeArrow(player: Player): Arrow {
+  private makeArrow(player: Player, tags: HTMLElement): Arrow {
     const chevron = new Shape();
     chevron.moveTo(0, -0.62);
     chevron.lineTo(0.42, 0.14);
@@ -226,15 +250,18 @@ export class Deliveries {
     geo.rotateX(-Math.PI / 2); // shape -Y becomes +Z (forward)
     const rim = new Mesh(geo, new MeshBasicMaterial({ color: INK, side: DoubleSide, depthWrite: false }));
     rim.scale.setScalar(1.3);
-    rim.position.set(0, 0.06, 1.75);
+    rim.position.set(0, 0.06, 2.15);
     const fill = new MeshBasicMaterial({ color: BAKERY_RING, side: DoubleSide, depthWrite: false });
     const body = new Mesh(geo, fill);
-    body.position.set(0, 0.08, 1.8);
+    body.position.set(0, 0.08, 2.2);
     const pivot = new Group();
     pivot.add(rim, body);
     pivot.visible = false;
     player.object.add(pivot);
-    return { pivot, fill };
+    const tag = document.createElement('div');
+    tag.className = 'tag';
+    tags.appendChild(tag);
+    return { pivot, fill, tag, text: '', x: 0, y: 0 };
   }
 
   /** Street spots in front of every stop, to keep clear of trees, lamps and other shops. */
@@ -328,7 +355,7 @@ export class Deliveries {
 
     for (const stop of this.customers) stop.customer?.update(dt, camera, this.player.object.position);
     this.updateMarkers();
-    this.updateArrows();
+    this.updateArrows(camera);
     this.updateHud();
   }
 
@@ -415,11 +442,15 @@ export class Deliveries {
     }
   }
 
-  /** Each arrow lies along the surface toward its goal; hidden when you're nearly there. */
-  private updateArrows(): void {
-    const R = this.radius;
+  /**
+   * Each arrow lies on the ground pointing the way to its goal along the
+   * streets (so it says "turn here" at corners), with the walking distance at
+   * its tip. Hidden when you're nearly there.
+   */
+  private updateArrows(camera: PerspectiveCamera): void {
     const up = this.player.up;
     const goals: [Stop, string][] = [];
+    this.distances.clear();
     if (this.phase === 'running') {
       if (this.open.some((o) => !o.carried)) goals.push([this.bakery, BAKERY_RING]);
       for (const o of this.open) if (o.carried) goals.push([o.stop, o.color]);
@@ -427,15 +458,56 @@ export class Deliveries {
     _q.copy(this.player.object.quaternion).invert();
     this.arrows.forEach((arrow, i) => {
       const goal = goals[i];
-      const show = !!goal && up.angleTo(goal[0].door) > 5 / R;
+      let show = !!goal;
+      if (goal) {
+        const distance = this.streets.route(up, goal[0].door, 3.5, _ahead);
+        this.distances.set(goal[0], distance);
+        show = distance > 5;
+        if (show) {
+          arrow.fill.color.set(goal[1]);
+          _t.copy(_ahead).addScaledVector(up, -_ahead.dot(up)).applyQuaternion(_q);
+          arrow.pivot.rotation.y = Math.atan2(_t.x, _t.z);
+          const pulse = 0.94 + 0.06 * Math.sin(this.time * 4 + i);
+          arrow.pivot.scale.setScalar(pulse);
+          this.placeTag(arrow, metres(distance), goal[1], camera);
+        }
+      }
       arrow.pivot.visible = show;
-      if (!show) return;
-      arrow.fill.color.set(goal[1]);
-      _t.copy(goal[0].door).addScaledVector(up, -goal[0].door.dot(up)).applyQuaternion(_q);
-      arrow.pivot.rotation.y = Math.atan2(_t.x, _t.z);
-      const pulse = 0.94 + 0.06 * Math.sin(this.time * 4 + i);
-      arrow.pivot.scale.setScalar(pulse);
+      arrow.tag.style.display = show ? '' : 'none';
     });
+
+    // Routes that head the same way share an arrow; stack their tags outward,
+    // away from the bird, instead of overlapping (or covering him).
+    _tip.copy(this.player.object.position).addScaledVector(up, 1.1).project(camera);
+    const birdX = (_tip.x * 0.5 + 0.5) * window.innerWidth;
+    const birdY = (-_tip.y * 0.5 + 0.5) * window.innerHeight;
+    const placed: Arrow[] = [];
+    for (const arrow of this.arrows) {
+      if (!arrow.pivot.visible) continue;
+      const dx = arrow.x - birdX;
+      const dy = arrow.y - birdY;
+      const len = Math.hypot(dx, dy) || 1;
+      while (placed.some((a) => Math.abs(a.x - arrow.x) < 64 && Math.abs(a.y - arrow.y) < 22)) {
+        arrow.x += (dx / len) * 24;
+        arrow.y += (dy / len) * 24;
+      }
+      placed.push(arrow);
+      arrow.tag.style.transform = `translate(${arrow.x.toFixed(1)}px, ${arrow.y.toFixed(1)}px) translate(-50%, -50%)`;
+    }
+  }
+
+  /** Work out where an arrow's distance label goes: just past its tip, in screen space. */
+  private placeTag(arrow: Arrow, text: string, color: string, camera: PerspectiveCamera): void {
+    if (arrow.text !== text) {
+      arrow.text = text;
+      arrow.tag.textContent = text;
+      arrow.tag.style.setProperty('--c', color);
+    }
+    arrow.pivot.updateWorldMatrix(true, false);
+    _tip.set(0, 0.1, 3.3);
+    arrow.pivot.localToWorld(_tip).project(camera);
+    arrow.x = (_tip.x * 0.5 + 0.5) * window.innerWidth;
+    arrow.y = (-_tip.y * 0.5 + 0.5) * window.innerHeight;
   }
 
   // --- HUD -------------------------------------------------------------------------------
@@ -448,8 +520,14 @@ export class Deliveries {
       root.className = 'ticket';
       root.style.setProperty('--c', o.color);
       root.innerHTML = `<div class="name">${o.stop.name} <small>${o.stop.where}</small></div>
-        <div class="status"><span class="warmth"><i></i></span><span class="label"></span></div>`;
-      o.el = { root, bar: root.querySelector('.warmth i')!, label: root.querySelector('.label')! };
+        <div class="status"><span class="warmth"><i></i><b></b></span><span class="label"></span></div>`;
+      o.el = {
+        root,
+        bar: root.querySelector('.warmth i')!,
+        loss: root.querySelector('.warmth b')!,
+        label: root.querySelector('.label')!,
+        text: '',
+      };
       this.ticketsEl.appendChild(root);
     }
     this.shownClock = -1;
@@ -471,13 +549,29 @@ export class Deliveries {
       o.el.root.classList.toggle('pending', !o.carried);
       if (!o.carried) {
         o.el.bar.style.width = '0%';
-        o.el.label.textContent = 'pick up at the boulangerie';
+        o.el.loss.style.width = '0%';
+        this.setLabel(o, `pick up first · then ${metres(this.fromBakery.get(o.stop) ?? 0)}`);
         continue;
       }
+      // Forecast: how warm it'll be if you head straight there now. The hatched
+      // stretch of the bar is the warmth the walk will cost.
       const w = this.warmth(o);
+      const distance = this.distances.get(o.stop) ?? 0;
+      const arrive = Math.max(0, w - distance / (CONFIG.walkSpeed * PACE) / COOL_TIME);
       o.el.bar.style.width = `${(w * 100).toFixed(1)}%`;
-      o.el.label.textContent = grade(w).label;
+      o.el.loss.style.left = `${(arrive * 100).toFixed(1)}%`;
+      o.el.loss.style.width = `${((w - arrive) * 100).toFixed(1)}%`;
+      const now = grade(w).label;
+      const then = grade(arrive).label;
+      const forecast = distance <= 2 ? `here · ${now}` : `${metres(distance)} · arrives <em class="${then}">${then}</em>`;
+      this.setLabel(o, forecast);
     }
+  }
+
+  private setLabel(o: Order, html: string): void {
+    if (!o.el || o.el.text === html) return;
+    o.el.text = html;
+    o.el.label.innerHTML = html;
   }
 
   private showToast(html: string): void {

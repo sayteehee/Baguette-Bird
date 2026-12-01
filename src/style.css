@@ -95,6 +95,7 @@ canvas:active {
 }
 
 .ticket .warmth {
+  position: relative;
   flex: 0 0 90px;
   height: 8px;
   border: 1.5px solid #1a1a1a;
@@ -108,6 +109,77 @@ canvas:active {
   height: 100%;
   background: linear-gradient(90deg, #8aa1b1, #e8a33d 45%, #d9532b);
   background-size: 90px 100%;
+}
+
+/* The warmth the walk there will cost, hatched over the bar. */
+.ticket .warmth b {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: repeating-linear-gradient(-45deg, rgba(26, 26, 26, 0.75) 0 1.5px, rgba(244, 239, 228, 0.55) 1.5px 4px);
+}
+
+/* Grade lines: below 60% it's no longer hot, below 25% it's cold. */
+.ticket .warmth::before,
+.ticket .warmth::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1.5px;
+  background: rgba(26, 26, 26, 0.55);
+  z-index: 1;
+}
+
+.ticket .warmth::before {
+  left: 25%;
+}
+
+.ticket .warmth::after {
+  left: 60%;
+}
+
+.ticket .label {
+  white-space: nowrap;
+}
+
+.ticket .label em {
+  font-weight: bold;
+}
+
+.ticket .label em.hot {
+  color: #b8452a;
+}
+
+.ticket .label em.warm {
+  color: #a8741c;
+}
+
+.ticket .label em.cold {
+  color: #4d6a80;
+}
+
+/* Walking distance at the tip of each ground arrow. */
+#tags {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+}
+
+.tag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 1px 7px;
+  border: 2px solid #1a1a1a;
+  border-left: 5px solid var(--c);
+  border-radius: 6px;
+  background: rgba(244, 239, 228, 0.92);
+  color: #1a1a1a;
+  font: bold 13px Georgia, 'Times New Roman', serif;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .ticket.pending {

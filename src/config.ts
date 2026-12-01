@@ -50,7 +50,7 @@ export const CONFIG = {
 
   // Bird
   birdHeight: 2.2, // world units, head to toes
-  birdStrokeWidth: 12, // in SVG units (the tattoo file uses 9)
+  birdStrokeWidth: 14, // in SVG units (the tattoo file uses 9)
   birdStepRate: 11, // walk-cycle speed at full walk speed
   birdDrawDuration: 0.45, // seconds per line in the draw-on intro
 };
